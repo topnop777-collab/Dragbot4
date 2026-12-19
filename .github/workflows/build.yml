@@ -106,8 +106,8 @@ jobs:
           textSize = 16f
           text = "DragBot\n\n" +
            "1. Включи в спец. возможностях (если серый: Приложения > DragBot > ⋮ > «Разрешить ограниченные настройки»).\n" +
-           "2. «Показать панель», открой игру, задай точки, жми СТАРТ.\n" +
-           "Только гонки с ботами.\n"
+           "2. «Показать панель», открой игру, задай точки 1-5 и жми СТАРТ.\n" +
+           "Цикл: Гонка > ПДД > Начать > Газ > Дальше. Только гонки с ботами.\n"
          })
          fun btn(t: String, a: () -> Unit) {
           l.addView(Button(this).apply {
@@ -222,15 +222,16 @@ jobs:
          fun item(t: String, c: Int, a: () -> Unit): Button {
           val b = Button(this).apply {
            text = t
-           textSize = 12f
+           textSize = 11f
            isAllCaps = false
            setTextColor(Color.WHITE)
            background = bg(c)
            minHeight = 0; minimumHeight = 0
+           setPadding(0, 0, 0, 0)
            setOnClickListener { a() }
           }
-          val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(40))
-          lp.topMargin = px(6)
+          val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(32))
+          lp.topMargin = px(4)
           body.addView(b, lp)
           return b
          }
@@ -243,13 +244,15 @@ jobs:
          head.addView(closeBtn, LinearLayout.LayoutParams(px(34), px(34)))
          root.addView(head)
          root.addView(body)
+         val grey = 0xFF37474F.toInt()
          runBtn = item("▶ СТАРТ", 0xFF2E7D32.toInt()) { toggle() }
-         item("Газ (точка)", 0xFF37474F.toInt()) { calibrate("g", "Тапни по педали газа") }
-         item("Дальше (точка)", 0xFF37474F.toInt()) { calibrate("n", "Тапни по кнопке «дальше» (экран после финиша)") }
-         item("Этап на карте", 0xFF37474F.toInt()) { calibrate("m", "На карте тапни по оранжевой плашке «Очки» текущего этапа") }
-         item("Старт в окне", 0xFF37474F.toInt()) { calibrate("s", "Тапни по кнопке «Старт» в окне выбора уровня") }
+         item("1 Гонка", grey) { calibrate("a", "Тапни кнопку «Гонка»") }
+         item("2 ПДД", grey) { calibrate("b", "Тапни «ПДД»") }
+         item("3 Начать", grey) { calibrate("c", "Тапни «Начать»") }
+         item("4 Газ", grey) { calibrate("g", "Тапни по педали газа") }
+         item("5 Дальше", grey) { calibrate("n", "Тапни «Дальше» (экран после финиша)") }
          val lp = WindowManager.LayoutParams(
-          px(170),
+          px(150),
           WindowManager.LayoutParams.WRAP_CONTENT,
           WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
           WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -257,7 +260,7 @@ jobs:
          ).apply {
           gravity = Gravity.TOP or Gravity.START
           x = px(8)
-          y = px(60)
+          y = px(16)
          }
          var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
          title.setOnTouchListener { _, e ->
@@ -316,11 +319,11 @@ jobs:
         }
         private fun savePoint(kind: String, x: Int, y: Int) {
          prefs.edit().putInt("${kind}x", x).putInt("${kind}y", y).apply()
-         if (kind == "n" || kind == "m") {
+         if (kind == "n") {
           h.postDelayed({
            snap { bmp ->
-            prefs.edit().putInt("${kind}col", avg(bmp, x, y)).apply()
-            toast("Запомнено")
+            prefs.edit().putInt("ncol", avg(bmp, x, y)).apply()
+            toast("Кнопка «дальше» запомнена")
            }
           }, 400)
          } else {
@@ -382,47 +385,24 @@ jobs:
           null, null
          )
         }
+        private fun cancelHold() = tap(resources.displayMetrics.widthPixels / 2, 10)
         private fun cycle() {
          if (!running) return
-         if (prefs.contains("mx")) {
-          selectStage(0)
-         } else if (prefs.contains("sx")) {
-          tap(prefs.getInt("sx", 0), prefs.getInt("sy", 0))
+         tapSeq(listOf("a", "b", "c").filter { prefs.contains("${it}x") }, 0)
+        }
+        private fun tapSeq(keys: List<String>, i: Int) {
+         if (!running) return
+         if (i >= keys.size) {
+          h.postDelayed({ startRace() }, 3000)
+          return
+         }
+         tap(prefs.getInt("${keys[i]}x", 0), prefs.getInt("${keys[i]}y", 0))
+         if (i == keys.size - 1) {
           h.postDelayed({ startRace() }, 4000)
          } else {
-          startRace()
+          h.postDelayed({ tapSeq(keys, i + 1) }, 1500)
          }
         }
-        private fun stagePoint(b: Bitmap): Pair<Int, Int>? {
-         val x = prefs.getInt("mx", 0)
-         val y = prefs.getInt("my", 0)
-         val dy = (b.height * 0.13f).toInt()
-         val low = if (y > b.height * 0.44f) y else y + dy
-         for (yy in intArrayOf(low, low - dy)) {
-          if (close(avg(b, x, yy), prefs.getInt("mcol", 0), 60)) return Pair(x, yy)
-         }
-         return null
-        }
-        private fun selectStage(tries: Int) {
-         if (!running) return
-         snap { bmp ->
-          if (!running) return@snap
-          val p = stagePoint(bmp)
-          if (p != null) {
-           tap(p.first, p.second)
-           h.postDelayed({
-            if (prefs.contains("sx")) tap(prefs.getInt("sx", 0), prefs.getInt("sy", 0))
-            h.postDelayed({ startRace() }, 4000)
-           }, 1500)
-          } else if (tries < 10) {
-           h.postDelayed({ selectStage(tries + 1) }, 1000)
-          } else {
-           toast("Этап не найден, стоп")
-           stopBot()
-          }
-         }
-        }
-        private fun cancelHold() = tap(resources.displayMetrics.widthPixels / 2, 10)
         private fun startRace() {
          if (!running) return
          finishing = false
@@ -449,26 +429,24 @@ jobs:
           }, null
          )
         }
-        private fun finishRace(tapNext: Boolean) {
+        private fun finishRace() {
          if (finishing) return
          finishing = true
          holding = false
          h.removeCallbacks(checker)
          if (!running) return
-         if (tapNext) tap(prefs.getInt("nx", 0), prefs.getInt("ny", 0)) else cancelHold()
+         tap(prefs.getInt("nx", 0), prefs.getInt("ny", 0))
          h.postDelayed({ cycle() }, 3500)
         }
         private val checker = object : Runnable {
          override fun run() {
           if (!running || !holding || finishing) return
-          if (System.currentTimeMillis() - raceStart > 90_000) { finishRace(true); return }
+          if (System.currentTimeMillis() - raceStart > 90_000) { finishRace(); return }
           snap { bmp ->
            if (!running || !holding || finishing) return@snap
            val c = avg(bmp, prefs.getInt("nx", 0), prefs.getInt("ny", 0))
-           val btn = close(c, prefs.getInt("ncol", 0))
-           val onMap = prefs.contains("mx") && stagePoint(bmp) != null
-           if (btn || onMap) hits++ else hits = 0
-           if (hits >= 2) finishRace(btn)
+           if (close(c, prefs.getInt("ncol", 0))) hits++ else hits = 0
+           if (hits >= 2) finishRace()
           }
           h.postDelayed(this, 700)
          }
