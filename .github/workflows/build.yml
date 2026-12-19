@@ -1,666 +1,460 @@
-# PATH: .github/workflows/build.yml
 name: build
 on:
   push:
-  workflow_dispatch:
 jobs:
-  build:
+  b:
     runs-on: ubuntu-latest
     steps:
-      - name: write project
-        run: |
-          cat > settings.gradle <<'EOF_0'
-          // PATH: settings.gradle
-          pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
+    - run: |
+       cat > settings.gradle <<'E0'
+       pluginManagement {
+        repositories { google(); mavenCentral(); gradlePluginPortal() }
+       }
+       dependencyResolutionManagement {
+        repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+        repositories { google(); mavenCentral() }
+       }
+       rootProject.name = "DragBot"
+       include ':app'
+       E0
+       cat > build.gradle <<'E1'
+       plugins {
+        id 'com.android.application' version '8.5.2' apply false
+        id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+       }
+       E1
+       mkdir -p app
+       cat > app/build.gradle <<'E2'
+       plugins {
+        id 'com.android.application'
+        id 'org.jetbrains.kotlin.android'
+       }
+       android {
+        namespace 'com.example.dragbot'
+        compileSdk 35
+        defaultConfig {
+         applicationId 'com.example.dragbot'
+         minSdk 30
+         targetSdk 35
+         versionCode 1
+         versionName '1.0'
+        }
+        compileOptions {
+         sourceCompatibility JavaVersion.VERSION_17
+         targetCompatibility JavaVersion.VERSION_17
+        }
+        kotlinOptions { jvmTarget = '17' }
+       }
+       E2
+       mkdir -p app/src/main
+       cat > app/src/main/AndroidManifest.xml <<'E3'
+       <?xml version="1.0" encoding="utf-8"?>
+       <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+        <application
+         android:label="DragBot"
+         android:allowBackup="false">
+         <activity android:name=".MainActivity" android:exported="true">
+          <intent-filter>
+           <action android:name="android.intent.action.MAIN" />
+           <category android:name="android.intent.category.LAUNCHER" />
+          </intent-filter>
+         </activity>
+         <service
+          android:name=".BotService"
+          android:exported="true"
+          android:label="DragBot"
+          android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+          <intent-filter>
+           <action android:name="android.accessibilityservice.AccessibilityService" />
+          </intent-filter>
+          <meta-data
+           android:name="android.accessibilityservice"
+           android:resource="@xml/accessibility_config" />
+         </service>
+        </application>
+       </manifest>
+       E3
+       mkdir -p app/src/main/res/xml
+       cat > app/src/main/res/xml/accessibility_config.xml <<'E4'
+       <?xml version="1.0" encoding="utf-8"?>
+       <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+        android:accessibilityEventTypes="typeWindowStateChanged"
+        android:accessibilityFeedbackType="feedbackGeneric"
+        android:canPerformGestures="true"
+        android:canTakeScreenshot="true"
+        android:notificationTimeout="100" />
+       E4
+       mkdir -p app/src/main/java/com/example/dragbot
+       cat > app/src/main/java/com/example/dragbot/MainActivity.kt <<'E5'
+       package com.example.dragbot
+       import android.app.Activity
+       import android.content.Intent
+       import android.os.Bundle
+       import android.provider.Settings
+       import android.widget.Button
+       import android.widget.LinearLayout
+       import android.widget.TextView
+       import android.widget.Toast
+       class MainActivity : Activity() {
+        override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         val l = LinearLayout(this).apply {
+          orientation = LinearLayout.VERTICAL
+          setPadding(48, 120, 48, 48)
+         }
+         l.addView(TextView(this).apply {
+          textSize = 16f
+          text = "DragBot\n\n" +
+           "1. Нажми «Открыть спец. возможности», найди DragBot и включи.\n" +
+           "   Если переключатель серый: Настройки > Приложения > DragBot > ⋮ > «Разрешить ограниченные настройки».\n\n" +
+           "2. Нажми «Показать панель» и открой игру. Панель можно двигать за заголовок, сворачивать (–) и закрывать (✕).\n\n" +
+           "3. Настройка (один раз):\n" +
+           "   «Газ» — нажми и тапни по педали газа.\n" +
+           "   «Дальше» — проедь гонку вручную, на экране после финиша нажми «Дальше» и тапни по кнопке.\n" +
+           "   «Старт заезда» — (по желанию) в меню тапни по кнопке старта гонки.\n\n" +
+           "4. «▶ СТАРТ» запускает цикл, «■ СТОП» останавливает.\n\n" +
+           "Только для гонок с ботами.\n"
+         })
+         fun btn(t: String, a: () -> Unit) {
+          l.addView(Button(this).apply {
+           text = t
+           setOnClickListener { a() }
+          })
+         }
+         btn("Открыть спец. возможности") {
+          startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+         }
+         btn("Показать панель") {
+          val s = BotService.instance
+          if (s == null) {
+           Toast.makeText(this, "Сначала включи DragBot в спец. возможностях", Toast.LENGTH_LONG).show()
+          } else {
+           s.showPanel()
           }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories { google(); mavenCentral() }
+         }
+         btn("Выключить DragBot") {
+          BotService.instance?.disableSelf()
+          Toast.makeText(this, "DragBot выключен", Toast.LENGTH_SHORT).show()
+         }
+         btn("Закрыть приложение") { finish() }
+         setContentView(l)
+        }
+       }
+       E5
+       cat > app/src/main/java/com/example/dragbot/BotService.kt <<'E6'
+       package com.example.dragbot
+       import android.accessibilityservice.AccessibilityService
+       import android.accessibilityservice.AccessibilityService.ScreenshotResult
+       import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
+       import android.accessibilityservice.GestureDescription
+       import android.accessibilityservice.GestureDescription.StrokeDescription
+       import android.graphics.Bitmap
+       import android.graphics.Color
+       import android.graphics.Path
+       import android.graphics.PixelFormat
+       import android.graphics.drawable.GradientDrawable
+       import android.os.Handler
+       import android.os.Looper
+       import android.view.Display
+       import android.view.Gravity
+       import android.view.MotionEvent
+       import android.view.View
+       import android.view.WindowManager
+       import android.view.accessibility.AccessibilityEvent
+       import android.widget.Button
+       import android.widget.LinearLayout
+       import android.widget.TextView
+       import android.widget.Toast
+       import kotlin.math.abs
+       class BotService : AccessibilityService() {
+        companion object {
+         var instance: BotService? = null
+        }
+        private val h = Handler(Looper.getMainLooper())
+        private lateinit var wm: WindowManager
+        private var panel: View? = null
+        private var calib: View? = null
+        private lateinit var runBtn: Button
+        private var running = false
+        private var holding = false
+        private var finishing = false
+        private var hits = 0
+        private var raceStart = 0L
+        private val seg = 20000L
+        private val prefs by lazy { getSharedPreferences("bot", MODE_PRIVATE) }
+        override fun onServiceConnected() {
+         instance = this
+         wm = getSystemService(WINDOW_SERVICE) as WindowManager
+         showPanel()
+        }
+        override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+        override fun onInterrupt() {}
+        override fun onDestroy() {
+         instance = null
+         running = false
+         h.removeCallbacksAndMessages(null)
+         closePanel()
+         super.onDestroy()
+        }
+        fun showPanel() {
+         if (panel != null) return
+         val dp = resources.displayMetrics.density
+         fun px(v: Int) = (v * dp).toInt()
+         fun bg(c: Int) = GradientDrawable().apply { setColor(c); cornerRadius = 10 * dp }
+         val root = LinearLayout(this).apply {
+          orientation = LinearLayout.VERTICAL
+          background = bg(0xEE15181F.toInt())
+          setPadding(px(8), px(8), px(8), px(8))
+         }
+         val head = LinearLayout(this).apply {
+          orientation = LinearLayout.HORIZONTAL
+          gravity = Gravity.CENTER_VERTICAL
+         }
+         val title = TextView(this).apply {
+          text = "☰ DragBot"
+          setTextColor(Color.WHITE)
+          textSize = 14f
+         }
+         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+         fun mini(t: String, c: Int, a: () -> Unit) = Button(this).apply {
+          text = t
+          textSize = 14f
+          setTextColor(Color.WHITE)
+          background = bg(c)
+          minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+          setPadding(0, 0, 0, 0)
+          setOnClickListener { a() }
+         }
+         fun item(t: String, c: Int, a: () -> Unit): Button {
+          val b = Button(this).apply {
+           text = t
+           textSize = 12f
+           isAllCaps = false
+           setTextColor(Color.WHITE)
+           background = bg(c)
+           minHeight = 0; minimumHeight = 0
+           setOnClickListener { a() }
           }
-          rootProject.name = "DragBot"
-          include ':app'
-          EOF_0
-          cat > build.gradle <<'EOF_1'
-          // PATH: build.gradle
-          plugins {
-              id 'com.android.application' version '8.5.2' apply false
-              id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+          val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(40))
+          lp.topMargin = px(6)
+          body.addView(b, lp)
+          return b
+         }
+         val minBtn = mini("–", 0xFF455A64.toInt()) {
+          if (body.visibility == View.VISIBLE) body.visibility = View.GONE else body.visibility = View.VISIBLE
+         }
+         val closeBtn = mini("✕", 0xFFC62828.toInt()) { closePanel() }
+         head.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+         head.addView(minBtn, LinearLayout.LayoutParams(px(34), px(34)).apply { rightMargin = px(6) })
+         head.addView(closeBtn, LinearLayout.LayoutParams(px(34), px(34)))
+         root.addView(head)
+         root.addView(body)
+         runBtn = item("▶ СТАРТ", 0xFF2E7D32.toInt()) { toggle() }
+         item("Газ (точка)", 0xFF37474F.toInt()) { calibrate("g", "Тапни по педали газа") }
+         item("Дальше (точка)", 0xFF37474F.toInt()) { calibrate("n", "Тапни по кнопке «дальше» (экран после финиша)") }
+         item("Старт заезда (точка)", 0xFF37474F.toInt()) { calibrate("s", "Тапни по кнопке старта гонки (меню)") }
+         val lp = WindowManager.LayoutParams(
+          px(170),
+          WindowManager.LayoutParams.WRAP_CONTENT,
+          WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+          PixelFormat.TRANSLUCENT
+         ).apply {
+          gravity = Gravity.TOP or Gravity.START
+          x = px(8)
+          y = px(60)
+         }
+         var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
+         title.setOnTouchListener { _, e ->
+          when (e.action) {
+           MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y }
+           MotionEvent.ACTION_MOVE -> {
+            lp.x = ox + (e.rawX - sx).toInt()
+            lp.y = oy + (e.rawY - sy).toInt()
+            wm.updateViewLayout(root, lp)
+           }
           }
-          EOF_1
-          mkdir -p app
-          cat > app/build.gradle <<'EOF_2'
-          // PATH: app/build.gradle
-          plugins {
-              id 'com.android.application'
-              id 'org.jetbrains.kotlin.android'
+          true
+         }
+         wm.addView(root, lp)
+         panel = root
+        }
+        private fun closePanel() {
+         if (running) stopBot()
+         calib?.let { runCatching { wm.removeView(it) } }
+         calib = null
+         panel?.let { runCatching { wm.removeView(it) } }
+         panel = null
+        }
+        private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+        private fun calibrate(kind: String, hint: String) {
+         if (running) { toast("Сначала нажми СТОП"); return }
+         calib?.let { runCatching { wm.removeView(it) } }
+         val tv = TextView(this).apply {
+          text = hint
+          setTextColor(Color.WHITE)
+          textSize = 22f
+          gravity = Gravity.CENTER
+          setBackgroundColor(0x88000000.toInt())
+          setOnTouchListener { _, e ->
+           if (e.action == MotionEvent.ACTION_UP) {
+            val x = e.rawX.toInt()
+            val y = e.rawY.toInt()
+            calib?.let { runCatching { wm.removeView(it) } }
+            calib = null
+            savePoint(kind, x, y)
+           }
+           true
           }
-
-          android {
-              namespace 'com.example.dragbot'
-              compileSdk 35
-
-              defaultConfig {
-                  applicationId 'com.example.dragbot'
-                  minSdk 30
-                  targetSdk 35
-                  versionCode 1
-                  versionName '1.0'
-              }
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-              kotlinOptions { jvmTarget = '17' }
+         }
+         val lp = WindowManager.LayoutParams(
+          WindowManager.LayoutParams.MATCH_PARENT,
+          WindowManager.LayoutParams.MATCH_PARENT,
+          WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+           WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+           WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+          PixelFormat.TRANSLUCENT
+         )
+         wm.addView(tv, lp)
+         calib = tv
+        }
+        private fun savePoint(kind: String, x: Int, y: Int) {
+         prefs.edit().putInt("${kind}x", x).putInt("${kind}y", y).apply()
+         if (kind == "n") {
+          h.postDelayed({
+           snap { bmp ->
+            prefs.edit().putInt("ncol", avg(bmp, x, y)).apply()
+            toast("Кнопка «дальше» запомнена")
+           }
+          }, 400)
+         } else {
+          toast("Точка сохранена")
+         }
+        }
+        private fun snap(cb: (Bitmap) -> Unit) {
+         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+          override fun onSuccess(r: ScreenshotResult) {
+           val hb = r.hardwareBuffer
+           val bmp = Bitmap.wrapHardwareBuffer(hb, r.colorSpace)
+            ?.copy(Bitmap.Config.ARGB_8888, false)
+           hb.close()
+           if (bmp != null) cb(bmp)
           }
-          EOF_2
-          mkdir -p app/src/main
-          cat > app/src/main/AndroidManifest.xml <<'EOF_3'
-          <?xml version="1.0" encoding="utf-8"?>
-          <!-- PATH: app/src/main/AndroidManifest.xml -->
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application
-                  android:label="DragBot"
-                  android:allowBackup="false">
-
-                  <activity android:name=".MainActivity" android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-
-                  <service
-                      android:name=".BotService"
-                      android:exported="true"
-                      android:label="DragBot"
-                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-                      <intent-filter>
-                          <action android:name="android.accessibilityservice.AccessibilityService" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.accessibilityservice"
-                          android:resource="@xml/accessibility_config" />
-                  </service>
-              </application>
-          </manifest>
-          EOF_3
-          mkdir -p app/src/main/res/xml
-          cat > app/src/main/res/xml/accessibility_config.xml <<'EOF_4'
-          <?xml version="1.0" encoding="utf-8"?>
-          <!-- PATH: app/src/main/res/xml/accessibility_config.xml -->
-          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:accessibilityEventTypes="typeWindowStateChanged"
-              android:accessibilityFeedbackType="feedbackGeneric"
-              android:canPerformGestures="true"
-              android:canTakeScreenshot="true"
-              android:notificationTimeout="100" />
-          EOF_4
-          mkdir -p app/src/main/java/com/example/dragbot
-          cat > app/src/main/java/com/example/dragbot/MainActivity.kt <<'EOF_5'
-          // PATH: app/src/main/java/com/example/dragbot/MainActivity.kt
-          package com.example.dragbot
-
-          import android.app.Activity
-          import android.content.Intent
-          import android.os.Bundle
-          import android.provider.Settings
-          import android.widget.Button
-          import android.widget.LinearLayout
-          import android.widget.TextView
-          import android.widget.Toast
-
-          class MainActivity : Activity() {
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  val l = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(48, 120, 48, 48)
-                  }
-                  l.addView(TextView(this).apply {
-                      textSize = 16f
-                      text = "DragBot\n\n" +
-                          "1. Нажми «Открыть спец. возможности», найди DragBot и включи.\n" +
-                          "   Если переключатель серый: Настройки > Приложения > DragBot > ⋮ > «Разрешить ограниченные настройки».\n\n" +
-                          "2. Нажми «Показать панель» и открой игру. Панель можно двигать за заголовок, сворачивать (–) и закрывать (✕).\n\n" +
-                          "3. Настройка (один раз):\n" +
-                          "   «Газ» — нажми и тапни по педали газа.\n" +
-                          "   «Дальше» — проедь гонку вручную, на экране после финиша нажми «Дальше» и тапни по кнопке.\n" +
-                          "   «Старт заезда» — (по желанию) в меню тапни по кнопке старта гонки.\n\n" +
-                          "4. «▶ СТАРТ» запускает цикл, «■ СТОП» останавливает.\n\n" +
-                          "Только для гонок с ботами.\n"
-                  })
-                  fun btn(t: String, a: () -> Unit) {
-                      l.addView(Button(this).apply {
-                          text = t
-                          setOnClickListener { a() }
-                      })
-                  }
-                  btn("Открыть спец. возможности") {
-                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                  }
-                  btn("Показать панель") {
-                      val s = BotService.instance
-                      if (s == null) {
-                          Toast.makeText(this, "Сначала включи DragBot в спец. возможностях", Toast.LENGTH_LONG).show()
-                      } else {
-                          s.showPanel()
-                      }
-                  }
-                  btn("Выключить DragBot") {
-                      BotService.instance?.disableSelf()
-                      Toast.makeText(this, "DragBot выключен", Toast.LENGTH_SHORT).show()
-                  }
-                  btn("Закрыть приложение") { finish() }
-                  setContentView(l)
-              }
+          override fun onFailure(errorCode: Int) {}
+         })
+        }
+        private fun avg(b: Bitmap, cx: Int, cy: Int): Int {
+         var r = 0; var g = 0; var bl = 0; var n = 0
+         for (dx in -2..2) for (dy in -2..2) {
+          val x = (cx + dx).coerceIn(0, b.width - 1)
+          val y = (cy + dy).coerceIn(0, b.height - 1)
+          val p = b.getPixel(x, y)
+          r += Color.red(p); g += Color.green(p); bl += Color.blue(p); n++
+         }
+         return Color.rgb(r / n, g / n, bl / n)
+        }
+        private fun close(a: Int, b: Int, t: Int = 45) =
+         abs(Color.red(a) - Color.red(b)) < t &&
+          abs(Color.green(a) - Color.green(b)) < t &&
+          abs(Color.blue(a) - Color.blue(b)) < t
+        private fun toggle() {
+         if (running) { stopBot(); return }
+         if (!prefs.contains("gx") || !prefs.contains("nx") || !prefs.contains("ncol")) {
+          toast("Сначала задай «Газ» и «Дальше»")
+          return
+         }
+         running = true
+         runBtn.text = "■ СТОП"
+         cycle()
+        }
+        private fun stopBot() {
+         val wasHolding = holding
+         running = false
+         holding = false
+         finishing = true
+         h.removeCallbacksAndMessages(null)
+         if (::runBtn.isInitialized) runBtn.text = "▶ СТАРТ"
+         if (wasHolding) tap(prefs.getInt("gx", 0), prefs.getInt("gy", 0))
+        }
+        private fun gasPath() = Path().apply {
+         moveTo(prefs.getInt("gx", 0).toFloat(), prefs.getInt("gy", 0).toFloat())
+        }
+        private fun tap(x: Int, y: Int) {
+         val p = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+         dispatchGesture(
+          GestureDescription.Builder().addStroke(StrokeDescription(p, 0, 80)).build(),
+          null, null
+         )
+        }
+        private fun cycle() {
+         if (!running) return
+         if (prefs.contains("sx")) {
+          tap(prefs.getInt("sx", 0), prefs.getInt("sy", 0))
+          h.postDelayed({ startRace() }, 4000)
+         } else {
+          startRace()
+         }
+        }
+        private fun startRace() {
+         if (!running) return
+         finishing = false
+         holding = true
+         hits = 0
+         raceStart = System.currentTimeMillis()
+         sendHold(StrokeDescription(gasPath(), 0, seg, true))
+         h.postDelayed(checker, 2500)
+        }
+        private fun sendHold(s: StrokeDescription) {
+         dispatchGesture(
+          GestureDescription.Builder().addStroke(s).build(),
+          object : GestureResultCallback() {
+           override fun onCompleted(g: GestureDescription?) {
+            if (running && holding && !finishing) {
+             sendHold(s.continueStroke(gasPath(), 0, seg, true))
+            }
+           }
+           override fun onCancelled(g: GestureDescription?) {
+            if (running && holding && !finishing) {
+             sendHold(StrokeDescription(gasPath(), 0, seg, true))
+            }
+           }
+          }, null
+         )
+        }
+        private fun finishRace() {
+         if (finishing) return
+         finishing = true
+         holding = false
+         h.removeCallbacks(checker)
+         if (!running) return
+         tap(prefs.getInt("nx", 0), prefs.getInt("ny", 0))
+         h.postDelayed({ cycle() }, 3500)
+        }
+        private val checker = object : Runnable {
+         override fun run() {
+          if (!running || !holding || finishing) return
+          if (System.currentTimeMillis() - raceStart > 90_000) { finishRace(); return }
+          snap { bmp ->
+           if (!running || !holding || finishing) return@snap
+           val c = avg(bmp, prefs.getInt("nx", 0), prefs.getInt("ny", 0))
+           if (close(c, prefs.getInt("ncol", 0))) hits++ else hits = 0
+           if (hits >= 2) finishRace()
           }
-          EOF_5
-          mkdir -p app/src/main/java/com/example/dragbot
-          cat > app/src/main/java/com/example/dragbot/BotService.kt <<'EOF_6'
-          // PATH: app/src/main/java/com/example/dragbot/BotService.kt
-          package com.example.dragbot
-
-          import android.accessibilityservice.AccessibilityService
-          import android.accessibilityservice.AccessibilityService.ScreenshotResult
-          import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
-          import android.accessibilityservice.GestureDescription
-          import android.accessibilityservice.GestureDescription.StrokeDescription
-          import android.graphics.Bitmap
-          import android.graphics.Color
-          import android.graphics.Path
-          import android.graphics.PixelFormat
-          import android.graphics.drawable.GradientDrawable
-          import android.os.Handler
-          import android.os.Looper
-          import android.view.Display
-          import android.view.Gravity
-          import android.view.MotionEvent
-          import android.view.View
-          import android.view.WindowManager
-          import android.view.accessibility.AccessibilityEvent
-          import android.widget.Button
-          import android.widget.LinearLayout
-          import android.widget.TextView
-          import android.widget.Toast
-          import kotlin.math.abs
-
-          class BotService : AccessibilityService() {
-
-              companion object {
-                  var instance: BotService? = null
-              }
-
-              private val h = Handler(Looper.getMainLooper())
-              private lateinit var wm: WindowManager
-              private var panel: View? = null
-              private var calib: View? = null
-              private lateinit var runBtn: Button
-
-              private var running = false
-              private var holding = false
-              private var finishing = false
-              private var hits = 0
-              private var raceStart = 0L
-              private val seg = 20000L
-
-              private val prefs by lazy { getSharedPreferences("bot", MODE_PRIVATE) }
-
-              override fun onServiceConnected() {
-                  instance = this
-                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
-                  showPanel()
-              }
-
-              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-              override fun onInterrupt() {}
-
-              override fun onDestroy() {
-                  instance = null
-                  running = false
-                  h.removeCallbacksAndMessages(null)
-                  closePanel()
-                  super.onDestroy()
-              }
-
-              // ---------- мод-меню ----------
-
-              fun showPanel() {
-                  if (panel != null) return
-                  val dp = resources.displayMetrics.density
-                  fun px(v: Int) = (v * dp).toInt()
-                  fun bg(c: Int) = GradientDrawable().apply { setColor(c); cornerRadius = 10 * dp }
-
-                  val root = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      background = bg(0xEE15181F.toInt())
-                      setPadding(px(8), px(8), px(8), px(8))
-                  }
-                  val head = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
-                  }
-                  val title = TextView(this).apply {
-                      text = "☰ DragBot"
-                      setTextColor(Color.WHITE)
-                      textSize = 14f
-                  }
-                  val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-                  fun mini(t: String, c: Int, a: () -> Unit) = Button(this).apply {
-                      text = t
-                      textSize = 14f
-                      setTextColor(Color.WHITE)
-                      background = bg(c)
-                      minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-                      setPadding(0, 0, 0, 0)
-                      setOnClickListener { a() }
-                  }
-                  fun item(t: String, c: Int, a: () -> Unit): Button {
-                      val b = Button(this).apply {
-                          text = t
-                          textSize = 12f
-                          isAllCaps = false
-                          setTextColor(Color.WHITE)
-                          background = bg(c)
-                          minHeight = 0; minimumHeight = 0
-                          setOnClickListener { a() }
-                      }
-                      val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(40))
-                      lp.topMargin = px(6)
-                      body.addView(b, lp)
-                      return b
-                  }
-
-                  val minBtn = mini("–", 0xFF455A64.toInt()) {
-                      if (body.visibility == View.VISIBLE) body.visibility = View.GONE else body.visibility = View.VISIBLE
-                  }
-                  val closeBtn = mini("✕", 0xFFC62828.toInt()) { closePanel() }
-
-                  head.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                  head.addView(minBtn, LinearLayout.LayoutParams(px(34), px(34)).apply { rightMargin = px(6) })
-                  head.addView(closeBtn, LinearLayout.LayoutParams(px(34), px(34)))
-                  root.addView(head)
-                  root.addView(body)
-
-                  runBtn = item("▶ СТАРТ", 0xFF2E7D32.toInt()) { toggle() }
-                  item("Газ (точка)", 0xFF37474F.toInt()) { calibrate("g", "Тапни по педали газа") }
-                  item("Дальше (точка)", 0xFF37474F.toInt()) { calibrate("n", "Тапни по кнопке «дальше» (экран после финиша)") }
-                  item("Старт заезда (точка)", 0xFF37474F.toInt()) { calibrate("s", "Тапни по кнопке старта гонки (меню)") }
-
-                  val lp = WindowManager.LayoutParams(
-                      px(170),
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.TOP or Gravity.START
-                      x = px(8)
-                      y = px(60)
-                  }
-
-                  var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
-                  title.setOnTouchListener { _, e ->
-                      when (e.action) {
-                          MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y }
-                          MotionEvent.ACTION_MOVE -> {
-                              lp.x = ox + (e.rawX - sx).toInt()
-                              lp.y = oy + (e.rawY - sy).toInt()
-                              wm.updateViewLayout(root, lp)
-                          }
-                      }
-                      true
-                  }
-
-                  wm.addView(root, lp)
-                  panel = root
-              }
-
-              private fun closePanel() {
-                  if (running) stopBot()
-                  calib?.let { runCatching { wm.removeView(it) } }
-                  calib = null
-                  panel?.let { runCatching { wm.removeView(it) } }
-                  panel = null
-              }
-
-              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
-
-              // ---------- настройка точек ----------
-
-              private fun calibrate(kind: String, hint: String) {
-                  if (running) { toast("Сначала нажми СТОП"); return }
-                  calib?.let { runCatching { wm.removeView(it) } }
-                  val tv = TextView(this).apply {
-                      text = hint
-                      setTextColor(Color.WHITE)
-                      textSize = 22f
-                      gravity = Gravity.CENTER
-                      setBackgroundColor(0x88000000.toInt())
-                      setOnTouchListener { _, e ->
-                          if (e.action == MotionEvent.ACTION_UP) {
-                              val x = e.rawX.toInt()
-                              val y = e.rawY.toInt()
-                              calib?.let { runCatching { wm.removeView(it) } }
-                              calib = null
-                              savePoint(kind, x, y)
-                          }
-                          true
-                      }
-                  }
-                  val lp = WindowManager.LayoutParams(
-                      WindowManager.LayoutParams.MATCH_PARENT,
-                      WindowManager.LayoutParams.MATCH_PARENT,
-                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                      PixelFormat.TRANSLUCENT
-                  )
-                  wm.addView(tv, lp)
-                  calib = tv
-              }
-
-              private fun savePoint(kind: String, x: Int, y: Int) {
-                  prefs.edit().putInt("${kind}x", x).putInt("${kind}y", y).apply()
-                  if (kind == "n") {
-                      h.postDelayed({
-                          snap { bmp ->
-                              prefs.edit().putInt("ncol", avg(bmp, x, y)).apply()
-                              toast("Кнопка «дальше» запомнена")
-                          }
-                      }, 400)
-                  } else {
-                      toast("Точка сохранена")
-                  }
-              }
-
-              // ---------- экран ----------
-
-              private fun snap(cb: (Bitmap) -> Unit) {
-                  takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                      override fun onSuccess(r: ScreenshotResult) {
-                          val hb = r.hardwareBuffer
-                          val bmp = Bitmap.wrapHardwareBuffer(hb, r.colorSpace)
-                              ?.copy(Bitmap.Config.ARGB_8888, false)
-                          hb.close()
-                          if (bmp != null) cb(bmp)
-                      }
-                      override fun onFailure(errorCode: Int) {}
-                  })
-              }
-
-              private fun avg(b: Bitmap, cx: Int, cy: Int): Int {
-                  var r = 0; var g = 0; var bl = 0; var n = 0
-                  for (dx in -2..2) for (dy in -2..2) {
-                      val x = (cx + dx).coerceIn(0, b.width - 1)
-                      val y = (cy + dy).coerceIn(0, b.height - 1)
-                      val p = b.getPixel(x, y)
-                      r += Color.red(p); g += Color.green(p); bl += Color.blue(p); n++
-                  }
-                  return Color.rgb(r / n, g / n, bl / n)
-              }
-
-              private fun close(a: Int, b: Int, t: Int = 45) =
-                  abs(Color.red(a) - Color.red(b)) < t &&
-                      abs(Color.green(a) - Color.green(b)) < t &&
-                      abs(Color.blue(a) - Color.blue(b)) < t
-
-              // ---------- управление ----------
-
-              private fun toggle() {
-                  if (running) { stopBot(); return }
-                  if (!prefs.contains("gx") || !prefs.contains("nx") || !prefs.contains("ncol")) {
-                      toast("Сначала задай «Газ» и «Дальше»")
-                      return
-                  }
-                  running = true
-                  runBtn.text = "■ СТОП"
-                  cycle()
-              }
-
-              private fun stopBot() {
-                  val wasHolding = holding
-                  running = false
-                  holding = false
-                  finishing = true
-                  h.removeCallbacksAndMessages(null)
-                  if (::runBtn.isInitialized) runBtn.text = "▶ СТАРТ"
-                  // новый жест обрывает зажатый газ
-                  if (wasHolding) tap(prefs.getInt("gx", 0), prefs.getInt("gy", 0))
-              }
-
-              private fun gasPath() = Path().apply {
-                  moveTo(prefs.getInt("gx", 0).toFloat(), prefs.getInt("gy", 0).toFloat())
-              }
-
-              private fun tap(x: Int, y: Int) {
-                  val p = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-                  dispatchGesture(
-                      GestureDescription.Builder().addStroke(StrokeDescription(p, 0, 80)).build(),
-                      null, null
-                  )
-              }
-
-              private fun cycle() {
-                  if (!running) return
-                  if (prefs.contains("sx")) {
-                      tap(prefs.getInt("sx", 0), prefs.getInt("sy", 0))
-                      h.postDelayed({ startRace() }, 4000)
-                  } else {
-                      startRace()
-                  }
-              }
-
-       y = Gravity.TOP or Gravity.START
-                      x = 0
-                      y = 200
-                  }
-                  wm.addView(box, lp)
-                  panel = box
-              }
-
-              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
-
-              // ---------- настройка точек ----------
-
-              private fun calibrate(kind: String, hint: String) {
-                  if (running) { toast("Сначала нажми СТОП"); return }
-                  calib?.let { runCatching { wm.removeView(it) } }
-                  val tv = TextView(this).apply {
-                      text = hint
-                      setTextColor(Color.WHITE)
-                      textSize = 22f
-                      gravity = Gravity.CENTER
-                      setBackgroundColor(0x88000000.toInt())
-                      setOnTouchListener { _, e ->
-                          if (e.action == MotionEvent.ACTION_UP) {
-                              val x = e.rawX.toInt()
-                              val y = e.rawY.toInt()
-                              calib?.let { runCatching { wm.removeView(it) } }
-                              calib = null
-                              savePoint(kind, x, y)
-                          }
-                          true
-                      }
-                  }
-                  val lp = WindowManager.LayoutParams(
-                      WindowManager.LayoutParams.MATCH_PARENT,
-                      WindowManager.LayoutParams.MATCH_PARENT,
-                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                      PixelFormat.TRANSLUCENT
-                  )
-                  wm.addView(tv, lp)
-                  calib = tv
-              }
-
-              private fun savePoint(kind: String, x: Int, y: Int) {
-                  prefs.edit().putInt("${kind}x", x).putInt("${kind}y", y).apply()
-                  if (kind == "n") {
-                      // запоминаем цвет кнопки «дальше»
-                      h.postDelayed({
-                          snap { bmp ->
-                              prefs.edit().putInt("ncol", avg(bmp, x, y)).apply()
-                              toast("Кнопка «дальше» запомнена")
-                          }
-                      }, 400)
-                  } else {
-                      toast("Точка сохранена")
-                  }
-              }
-
-              // ---------- экран ----------
-
-              private fun snap(cb: (Bitmap) -> Unit) {
-                  takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                      override fun onSuccess(r: ScreenshotResult) {
-                          val hb = r.hardwareBuffer
-                          val bmp = Bitmap.wrapHardwareBuffer(hb, r.colorSpace)
-                              ?.copy(Bitmap.Config.ARGB_8888, false)
-                          hb.close()
-                          if (bmp != null) cb(bmp)
-                      }
-                      override fun onFailure(errorCode: Int) {}
-                  })
-              }
-
-              private fun avg(b: Bitmap, cx: Int, cy: Int): Int {
-                  var r = 0; var g = 0; var bl = 0; var n = 0
-                  for (dx in -2..2) for (dy in -2..2) {
-                      val x = (cx + dx).coerceIn(0, b.width - 1)
-                      val y = (cy + dy).coerceIn(0, b.height - 1)
-                      val p = b.getPixel(x, y)
-                      r += Color.red(p); g += Color.green(p); bl += Color.blue(p); n++
-                  }
-                  return Color.rgb(r / n, g / n, bl / n)
-              }
-
-              private fun close(a: Int, b: Int, t: Int = 45) =
-                  abs(Color.red(a) - Color.red(b)) < t &&
-                      abs(Color.green(a) - Color.green(b)) < t &&
-                      abs(Color.blue(a) - Color.blue(b)) < t
-
-              // ---------- управление ----------
-
-              private fun toggle() {
-                  if (running) { stopBot(); return }
-                  if (!prefs.contains("gx") || !prefs.contains("nx") || !prefs.contains("ncol")) {
-                      toast("Сначала задай «Газ» и «Дальше»")
-                      return
-                  }
-                  running = true
-                  runBtn.text = "■ СТОП"
-                  cycle()
-              }
-
-              private fun stopBot() {
-                  running = false
-                  runBtn.text = "▶ СТАРТ"
-                  h.removeCallbacksAndMessages(null)
-              }
-
-              private fun gasPath() = Path().apply {
-                  moveTo(prefs.getInt("gx", 0).toFloat(), prefs.getInt("gy", 0).toFloat())
-              }
-
-              private fun tap(x: Int, y: Int) {
-                  val p = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-                  dispatchGesture(
-                      GestureDescription.Builder().addStroke(StrokeDescription(p, 0, 80)).build(),
-                      null, null
-                  )
-              }
-
-              private fun cycle() {
-                  if (!running) return
-                  if (prefs.contains("sx")) {
-                      tap(prefs.getInt("sx", 0), prefs.getInt("sy", 0))
-                      h.postDelayed({ startRace() }, 4000)
-                  } else {
-                      startRace()
-                  }
-              }
-
-              private fun startRace() {
-                  if (!running) return
-                  raceDone = false
-                  hits = 0
-                  holding = true
-                  raceStart = System.currentTimeMillis()
-                  sendHold(StrokeDescription(gasPath(), 0, 700, true))
-                  h.postDelayed(checker, 2500)
-              }
-
-              private fun sendHold(s: StrokeDescription) {
-                  dispatchGesture(
-                      GestureDescription.Builder().addStroke(s).build(),
-                      object : GestureResultCallback() {
-                          override fun onCompleted(g: GestureDescription?) {
-                              val timeout = System.currentTimeMillis() - raceStart > 90_000
-                              if (raceDone || !running || timeout) {
-                                  endHold(s)
-                              } else {
-                                  sendHold(s.continueStroke(gasPath(), 0, 700, true))
-                              }
-                          }
-                          override fun onCancelled(g: GestureDescription?) {
-                              if (running && !raceDone) {
-                                  sendHold(StrokeDescription(gasPath(), 0, 700, true))
-                              } else {
-                                  holding = false
-                              }
-                          }
-                      }, null
-                  )
-              }
-
-              private fun endHold(s: StrokeDescription) {
-                  val last = s.continueStroke(gasPath(), 0, 50, false)
-                  dispatchGesture(
-                      GestureDescription.Builder().addStroke(last).build(),
-                      object : GestureResultCallback() {
-                          override fun onCompleted(g: GestureDescription?) { afterRace() }
-                          override fun onCancelled(g: GestureDescription?) { afterRace() }
-                      }, null
-                  )
-              }
-
-              private fun afterRace() {
-                  holding = false
-                  if (!running) return
-                  h.postDelayed({
-                      if (!running) return@postDelayed
-                      tap(prefs.getInt("nx", 0), prefs.getInt("ny", 0))
-                      h.postDelayed({ cycle() }, 3500)
-                  }, 800)
-              }
-
-              private val checker = object : Runnable {
-                  override fun run() {
-                      if (!running || !holding || raceDone) return
-                      snap { bmp ->
-                          val c = avg(bmp, prefs.getInt("nx", 0), prefs.getInt("ny", 0))
-                          if (close(c, prefs.getInt("ncol", 0))) hits++ else hits = 0
-                          if (hits >= 2) raceDone = true
-                      }
-                      h.postDelayed(this, 700)
-                  }
-              }
-          }
-          EOF_6
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.9
-      - run: gradle assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DragBot
-          path: app/build/outputs/apk/debug/app-debug.apk
+          h.postDelayed(this, 700)
+         }
+        }
+       }
+       E6
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: 17
+    - uses: gradle/actions/setup-gradle@v4
+      with:
+        gradle-version: 8.9
+    - run: gradle assembleDebug
+    - uses: actions/upload-artifact@v4
+      with:
+        name: DragBot
+        path: app/build/outputs/apk/debug/app-debug.apk
